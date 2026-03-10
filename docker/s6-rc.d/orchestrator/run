@@ -1,0 +1,17 @@
+#!/bin/sh
+export DISPLAY=:99
+export PULSE_SERVER=unix:/run/pulse/native
+export CONTAINER=true
+cd /app
+
+# Wait for Xvfb
+echo "Waiting for Xvfb..."
+until xdpyinfo -display :99 >/dev/null 2>&1; do sleep 0.5; done
+echo "Xvfb ready"
+
+# Wait for PulseAudio
+echo "Waiting for PulseAudio..."
+until pactl info >/dev/null 2>&1; do sleep 0.5; done
+echo "PulseAudio ready"
+
+exec node --import tsx src/index.ts

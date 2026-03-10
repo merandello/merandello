@@ -1,0 +1,3 @@
+#!/bin/sh
+mkdir -p /run/pulse
+exec pulseaudio --system --disallow-exit --log-level=notice --file=/etc/pulse/default.pa

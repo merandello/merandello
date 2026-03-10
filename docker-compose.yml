@@ -1,0 +1,13 @@
+services:
+  merandello:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    container_name: merandello
+    env_file: .env
+    ports:
+      - "3000:3000"
+    shm_size: "2gb"
+    restart: unless-stopped
+    volumes:
+      - ./output:/app/output

@@ -1,0 +1,11 @@
+#!/bin/sh
+export DISPLAY=:99
+export PULSE_SERVER=unix:/run/pulse/native
+
+echo "Waiting for orchestrator..."
+until wget -q -O- http://localhost:${STATIC_PORT:-3000}/health 2>/dev/null | grep -q '"ready":true'; do
+  sleep 2
+done
+echo "Orchestrator ready, starting FFmpeg"
+
+exec /app/docker/scripts/ffmpeg-stream.sh

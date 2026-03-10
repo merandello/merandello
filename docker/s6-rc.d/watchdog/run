@@ -1,0 +1,22 @@
+#!/bin/sh
+
+echo "Watchdog started"
+
+while true; do
+  sleep 30
+
+  # Check orchestrator
+  if ! wget -q -O- http://localhost:${STATIC_PORT:-3000}/health >/dev/null 2>&1; then
+    echo "WARNING: Orchestrator health check failed" >&2
+  fi
+
+  # Check FFmpeg
+  if ! pgrep -x ffmpeg >/dev/null; then
+    echo "WARNING: FFmpeg not running" >&2
+  fi
+
+  # Check Xvfb
+  if ! pgrep -x Xvfb >/dev/null; then
+    echo "WARNING: Xvfb not running" >&2
+  fi
+done
