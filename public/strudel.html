@@ -45,6 +45,44 @@
       letter-spacing: 0.4vw;
       text-shadow: 0 0 30px rgba(0, 0, 0, 0.9), 0 0 10px rgba(0, 255, 204, 0.2);
     }
+
+    /* Message log */
+    #message-log {
+      margin: 0 3vw;
+      display: flex;
+      flex-direction: column;
+      gap: 0.8vh;
+      max-height: 20vh;
+      overflow: hidden;
+    }
+    .log-msg {
+      background: rgba(0, 0, 0, 0.5);
+      border-left: 2px solid rgba(0, 255, 204, 0.4);
+      padding: 0.8vh 1.2vw;
+      font-size: 1.6vh;
+      line-height: 1.4;
+      opacity: 0;
+      transform: translateY(1vh);
+      transition: opacity 0.6s ease, transform 0.6s ease;
+      backdrop-filter: blur(4px);
+      -webkit-backdrop-filter: blur(4px);
+      border-radius: 0 0.4vh 0.4vh 0;
+    }
+    .log-msg.visible {
+      opacity: 0.85;
+      transform: translateY(0);
+    }
+    .log-msg.fading {
+      opacity: 0;
+      transform: translateY(-1vh);
+    }
+    .log-msg .msg-time {
+      color: rgba(0, 255, 204, 0.4);
+      font-size: 1.2vh;
+      margin-right: 1vw;
+    }
+
+    /* Code panel */
     #code-panel {
       margin: 0 3vw 2.5vh 3vw;
       background: rgba(0, 0, 0, 0.55);
@@ -93,6 +131,8 @@
       animation: blink 0.8s step-end infinite;
     }
     @keyframes blink { 50% { opacity: 0; } }
+
+
     #status {
       position: absolute;
       bottom: 1vh;
@@ -113,6 +153,7 @@
       <div id="pattern-name"></div>
       <div id="brand">MERANDELLO</div>
     </div>
+    <div id="message-log"></div>
     <div id="code-panel">
       <div id="code-header">
         <span>strudel — live</span>
@@ -129,6 +170,7 @@
     const statusEl = document.getElementById('status');
     const codeEl = document.getElementById('code-display');
     const patternNameEl = document.getElementById('pattern-name');
+    const messageLogEl = document.getElementById('message-log');
 
     function setStatus(msg) {
       statusEl.textContent = msg;
@@ -145,21 +187,48 @@
         .replace(/(\.\w+)\(/g, '<span class="hl-fn">$1</span>(');
     }
 
-    let typeTimer = null;
-    function typeCode(code) {
-      if (typeTimer) clearInterval(typeTimer);
-      let i = 0;
-      codeEl.innerHTML = '<span class="cursor"></span>';
-      typeTimer = setInterval(() => {
-        if (i >= code.length) {
-          clearInterval(typeTimer);
-          typeTimer = null;
-          codeEl.innerHTML = highlight(code) + '<span class="cursor"></span>';
-          return;
+    // === Code display ===
+    function showCode(code) {
+      codeEl.innerHTML = highlight(code) + '<span class="cursor"></span>';
+    }
+
+    // === Message log ===
+    const MAX_MESSAGES = 4;
+    const MESSAGE_LIFETIME = 15000; // 15 seconds
+
+    function addMessage(text) {
+      const el = document.createElement('div');
+      el.className = 'log-msg';
+
+      const now = new Date();
+      const time = now.toTimeString().slice(0, 8);
+      el.innerHTML = `<span class="msg-time">${time}</span>${text
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}`;
+
+      messageLogEl.appendChild(el);
+
+      // Trigger enter animation
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => el.classList.add('visible'));
+      });
+
+      // Limit visible messages
+      const msgs = messageLogEl.querySelectorAll('.log-msg');
+      if (msgs.length > MAX_MESSAGES) {
+        const old = msgs[0];
+        old.classList.remove('visible');
+        old.classList.add('fading');
+        setTimeout(() => old.remove(), 600);
+      }
+
+      // Auto-fade after lifetime
+      setTimeout(() => {
+        if (el.parentNode) {
+          el.classList.remove('visible');
+          el.classList.add('fading');
+          setTimeout(() => el.remove(), 600);
         }
-        i += Math.min(3, code.length - i);
-        codeEl.innerHTML = highlight(code.substring(0, i)) + '<span class="cursor"></span>';
-      }, 20);
+      }, MESSAGE_LIFETIME);
     }
 
     try {
@@ -171,11 +240,14 @@
       let masterAnalyser = null;
       const origConnect = AudioNode.prototype.connect;
       AudioNode.prototype.connect = function (dest, ...args) {
-        if (dest instanceof AudioDestinationNode && !masterAnalyser) {
-          masterAnalyser = dest.context.createAnalyser();
-          masterAnalyser.fftSize = 256;
-          masterAnalyser.smoothingTimeConstant = 0.8;
-          origConnect.call(this, masterAnalyser);
+        if (dest instanceof AudioDestinationNode) {
+          if (!masterAnalyser) {
+            masterAnalyser = dest.context.createAnalyser();
+            masterAnalyser.fftSize = 512;
+            masterAnalyser.smoothingTimeConstant = 0.3;
+          }
+          // Tap every node that connects to destination
+          try { origConnect.call(this, masterAnalyser); } catch {}
         }
         return origConnect.call(this, dest, ...args);
       };
@@ -217,17 +289,26 @@
         hydraCanvas.style.zIndex = '100';
       }
 
+      // Ensure Hydra audio object is on global scope
+      if (typeof a === 'undefined') {
+        window.a = hydra.synth.a || { fft: [0,0,0,0], setBins(){}, setSmooth(){} };
+      }
+
       // Hide non-Hydra canvases
       document.querySelectorAll('canvas:not([data-hydra])').forEach(c => {
         c.style.setProperty('display', 'none', 'important');
       });
 
       // Default visual
-      osc(4, 0.1, 1).color(0.2, 0.1, 0.3).rotate(0.05).out();
+      osc(4, 0.1, 1).color(0.2, 0.1, 0.3).rotate(0.05).out(o0);
+      render(o0);
 
       // === FFT bridge ===
-      const fftData = new Uint8Array(128);
+      const fftData = new Uint8Array(256);
       const BANDS = 4;
+      const hydraA = window.a;
+      hydraA.setBins(BANDS);
+      hydraA.setSmooth(0.05);
 
       function updateAudioBridge() {
         requestAnimationFrame(updateAudioBridge);
@@ -237,13 +318,8 @@
         for (let i = 0; i < BANDS; i++) {
           let sum = 0;
           for (let j = 0; j < binSize; j++) sum += fftData[i * binSize + j];
-          if (a && a.fft) a.fft[i] = sum / (binSize * 255);
+          hydraA.fft[i] = sum / (binSize * 255);
         }
-      }
-
-      if (typeof a !== 'undefined' && a.setBins) {
-        a.setBins(BANDS);
-        a.setSmooth(0.3);
       }
       updateAudioBridge();
 
@@ -274,13 +350,42 @@
         },
       };
 
-      // === Visuals interface ===
+      // === Visuals interface with crossfade ===
+      const FADE_DURATION = 4000;
+      let fadeRAF = null;
+
       window.__visuals = {
         ready: true, currentPattern: null, lastError: null, patternCount: 0,
 
         async evaluate(code) {
           try {
-            (0, eval)(code);
+            if (fadeRAF) { cancelAnimationFrame(fadeRAF); fadeRAF = null; }
+
+            const isFirst = this.currentPattern === null;
+
+            if (isFirst) {
+              (0, eval)(code.replace(/\.out\(\)/, '.out(o0)'));
+              render(o0);
+            } else {
+              const codeToO1 = code.replace(/\.out\(\)/, '.out(o1)');
+              (0, eval)(codeToO1);
+
+              const startTime = performance.now();
+              function fadeStep(now) {
+                const t = Math.min((now - startTime) / FADE_DURATION, 1);
+                src(o0).blend(src(o1), t).out(o2);
+                render(o2);
+                if (t < 1) {
+                  fadeRAF = requestAnimationFrame(fadeStep);
+                } else {
+                  fadeRAF = null;
+                  (0, eval)(code.replace(/\.out\(\)/, '.out(o0)'));
+                  render(o0);
+                }
+              }
+              fadeRAF = requestAnimationFrame(fadeStep);
+            }
+
             this.currentPattern = code;
             this.lastError = null;
             this.patternCount++;
@@ -294,7 +399,8 @@
         },
 
         async stop() {
-          try { (0, eval)('solid(0,0,0,1).out()'); this.currentPattern = null; } catch {}
+          if (fadeRAF) { cancelAnimationFrame(fadeRAF); fadeRAF = null; }
+          try { (0, eval)('solid(0,0,0,1).out(o0)'); render(o0); this.currentPattern = null; } catch {}
         },
 
         getStatus() {
@@ -311,7 +417,8 @@
             patternNameEl.classList.remove('changing');
           }, 300);
         }
-        if (info.code) typeCode(info.code);
+        if (info.code) showCode(info.code);
+        if (info.message) addMessage(info.message);
         if (info.status) statusEl.textContent = info.status;
       };
 

@@ -9,19 +9,26 @@ export interface SeedPattern {
 // Every pattern MUST end with .out() and should be visually dynamic (use time-based params).
 export const seedPatterns: SeedPattern[] = [
   {
-    name: 'minimal-techno',
+    name: 'peak-techno',
     musicCode: `stack(
-  s("bd*4").gain(0.8),
-  s("~ hh ~ hh").gain(0.5),
-  s("~ ~ cp ~").gain(0.6),
-  note("<c2 eb2 g2 bb2>".slow(4))
+  s("bd*4").gain(0.9),
+  s("~ hh ~ hh ~ hh*2 ~ hh").gain(0.35),
+  s("~ ~ cp ~").gain(0.55),
+  note("c2 c2 eb2 c2 g2 c2 bb1 c2")
     .s("sawtooth")
-    .lpf(800)
-    .decay(0.2)
+    .lpf(sine.range(600, 3000).slow(4))
+    .resonance(12)
+    .decay(0.1)
     .sustain(0)
-    .gain(0.5)
+    .gain(0.5),
+  note("<[c4,eb4,g4] [bb3,d4,f4] [ab3,c4,eb4] [g3,bb3,d4]>")
+    .s("triangle")
+    .slow(4)
+    .lpf(1200)
+    .room(0.4)
+    .gain(0.25)
 )`,
-    visualCode: `osc(10,0.1,0.8).color(0.9,0.2,0.5).rotate(()=>time*0.1).kaleid(4).out()`,
+    visualCode: `osc(8,0.05,1.5).color(0.2,0.4,0.9).rotate(()=>time*0.05+a.fft[0]*0.3).modulate(osc(3,0.02,0),()=>a.fft[1]*0.15).scale(()=>1+a.fft[0]*0.3).kaleid(6).saturate(()=>1.5+a.fft[2]*0.5).out()`,
   },
   {
     name: 'deep-house',

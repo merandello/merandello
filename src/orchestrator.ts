@@ -13,7 +13,6 @@ const log = createLogger('orchestrator');
 
 export async function startOrchestrator(config: Config): Promise<void> {
   const startTime = Date.now();
-  let currentPatternIndex = 0;
   let currentPatternName = '';
   let currentVisualName = '';
   let running = true;
@@ -45,8 +44,8 @@ export async function startOrchestrator(config: Config): Promise<void> {
   });
 
   // Live visual update endpoint
-  server.post<{ Body: { code: string } }>('/visuals', async (req) => {
-    const { code } = req.body;
+  server.post<{ Body: { code: string; message?: string } }>('/visuals', async (req) => {
+    const { code, message } = req.body;
 
     const validation = validateCode(code);
     if (!validation.valid) {
@@ -57,13 +56,25 @@ export async function startOrchestrator(config: Config): Promise<void> {
     if (result.success) {
       currentVisualName = 'live';
       log.info('Live visual update applied');
+      await browser.updateDisplay({ status: 'visuals updated', message });
     }
     return result;
   });
 
+  // Message endpoint
+  server.post<{ Body: { message: string } }>('/message', async (req) => {
+    const { message } = req.body;
+    if (!message || typeof message !== 'string') {
+      return { success: false, error: 'message is required' };
+    }
+    await browser.updateDisplay({ message });
+    log.info({ message }, 'Message sent to display');
+    return { success: true };
+  });
+
   // Live music update endpoint
-  server.post<{ Body: { code: string } }>('/music', async (req) => {
-    const { code } = req.body;
+  server.post<{ Body: { code: string; message?: string } }>('/music', async (req) => {
+    const { code, message } = req.body;
 
     const validation = validateCode(code);
     if (!validation.valid) {
@@ -75,6 +86,12 @@ export async function startOrchestrator(config: Config): Promise<void> {
     if (result.success) {
       currentPatternName = 'live';
       log.info('Live music update applied');
+      await browser.updateDisplay({
+        patternName: 'live',
+        code,
+        status: 'music updated',
+        message,
+      });
     }
     return result;
   });
@@ -85,68 +102,42 @@ export async function startOrchestrator(config: Config): Promise<void> {
   // 2. Launch browser
   await browser.launch(config);
   await browser.waitForEngines();
-  log.info('Engines ready, starting pattern rotation');
+  log.info('Engines ready');
 
-  // 3. Music-only rotation loop
-  async function playNextMusic(): Promise<void> {
-    const pattern = seedPatterns[currentPatternIndex % seedPatterns.length];
+  // 3. Load initial seed pattern (first one), then wait for API calls
+  {
+    const initial = seedPatterns[0];
+    log.info({ pattern: initial.name }, 'Loading initial pattern');
 
-    const validation = validateCode(pattern.musicCode);
-    if (!validation.valid) {
-      log.warn({ pattern: pattern.name, error: validation.error }, 'Music validation failed, skipping');
-      currentPatternIndex++;
-      return;
-    }
-
-    log.info({ pattern: pattern.name, index: currentPatternIndex }, 'Playing pattern');
-
-    await browser.stopMusic();
     const [musicResult, visualResult] = await Promise.all([
-      browser.evaluateMusic(pattern.musicCode),
-      browser.evaluateVisuals(pattern.visualCode),
+      browser.evaluateMusic(initial.musicCode),
+      browser.evaluateVisuals(initial.visualCode),
     ]);
 
-    log.info({ music: musicResult, visual: visualResult }, 'Evaluate results');
-
     if (musicResult.success) {
-      currentPatternName = pattern.name;
-      currentVisualName = pattern.name;
+      currentPatternName = initial.name;
+      currentVisualName = initial.name;
       await browser.updateDisplay({
-        patternName: pattern.name,
-        code: pattern.musicCode,
-        status: `pattern #${currentPatternIndex + 1}`,
+        patternName: initial.name,
+        code: initial.musicCode,
+        status: 'ready — waiting for API',
       });
     }
     if (!musicResult.success) {
-      log.error({ pattern: pattern.name, error: musicResult.error }, 'Music evaluation failed');
+      log.error({ pattern: initial.name, error: musicResult.error }, 'Initial music evaluation failed');
     }
     if (!visualResult.success) {
-      log.error({ pattern: pattern.name, error: visualResult.error }, 'Visual evaluation failed');
+      log.error({ pattern: initial.name, error: visualResult.error }, 'Initial visual evaluation failed');
     }
-
-    currentPatternIndex++;
   }
 
-  // Play first pattern (music + visual)
-  await playNextMusic();
-
-  // Rotation timer (music only)
-  const rotationInterval = setInterval(async () => {
-    if (!running) return;
-    try {
-      await playNextMusic();
-    } catch (e) {
-      log.error({ err: e }, 'Error during pattern rotation');
-    }
-  }, config.patternRotateIntervalMs);
+  log.info('API-only mode — use POST /music and POST /visuals to change patterns');
 
   // 4. Graceful shutdown
   async function shutdown(signal: string): Promise<void> {
     if (!running) return;
     running = false;
     log.info({ signal }, 'Shutting down');
-
-    clearInterval(rotationInterval);
 
     try {
       await browser.close();

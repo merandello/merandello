@@ -14,7 +14,6 @@ const rawSchema = z.object({
   screenHeight: z.coerce.number().optional(),
   screenFps: z.coerce.number().default(30),
 
-  patternRotateIntervalMs: z.coerce.number().default(120_000),
   staticPort: z.coerce.number().default(3000),
   outputDir: z.string().default('./output'),
 
@@ -41,7 +40,6 @@ export function loadConfig(): Config {
     screenWidth: process.env.SCREEN_WIDTH,
     screenHeight: process.env.SCREEN_HEIGHT,
     screenFps: process.env.SCREEN_FPS,
-    patternRotateIntervalMs: process.env.PATTERN_ROTATE_INTERVAL_MS,
     staticPort: process.env.STATIC_PORT,
     outputDir: process.env.OUTPUT_DIR,
     logLevel: process.env.LOG_LEVEL,
