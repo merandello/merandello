@@ -7,6 +7,13 @@ import { createLogger } from './logger.js';
 import { BrowserManager } from './browser.js';
 import { seedPatterns } from './patterns/seeds.js';
 import { validateCode } from './validator.js';
+import { Transport } from './dj/transport.js';
+import { AudioAnalysis } from './dj/audio-analysis.js';
+import { SetDirector } from './dj/set-director.js';
+import { TransitionEngine } from './dj/transition-engine.js';
+import { PatternComposer } from './dj/pattern-composer.js';
+import { IntentProcessor } from './dj/intent.js';
+import { VisualDirector } from './dj/visual-director.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const log = createLogger('orchestrator');
@@ -27,18 +34,41 @@ export async function startOrchestrator(config: Config): Promise<void> {
 
   const browser = new BrowserManager();
 
+  // DJ layers
+  const transport = new Transport();
+  const audio = new AudioAnalysis();
+  const composer = new PatternComposer();
+  const transitions = new TransitionEngine(transport, browser);
+  const visuals = new VisualDirector(browser);
+  const intentProcessor = new IntentProcessor();
+  const director = new SetDirector({
+    transport,
+    audio,
+    composer,
+    transitions,
+    visuals,
+  });
+
   // Health endpoint
   server.get('/health', async () => {
-    const [music, visuals] = await Promise.all([
+    const [music, visualsStatus] = await Promise.all([
       browser.getMusicStatus(),
       browser.getVisualsStatus(),
     ]);
+    const directorState = director.getState();
     return {
-      ready: music.ready && visuals.ready,
+      ready: music.ready && visualsStatus.ready,
       music: { playing: music.playing, patternCount: music.patternCount, error: music.error },
-      visuals: { playing: visuals.playing, patternCount: visuals.patternCount, error: visuals.error },
+      visuals: { playing: visualsStatus.playing, patternCount: visualsStatus.patternCount, error: visualsStatus.error },
       currentPattern: currentPatternName,
       currentVisual: currentVisualName,
+      dj: {
+        stage: directorState.currentStage,
+        targetEnergy: directorState.targetEnergy,
+        actualEnergy: directorState.actualEnergy,
+        nextStageIn: directorState.nextStageIn,
+        setElapsedMs: directorState.setElapsedMs,
+      },
       uptimeMs: Date.now() - startTime,
     };
   });
@@ -96,6 +126,29 @@ export async function startOrchestrator(config: Config): Promise<void> {
     return result;
   });
 
+  // Intent endpoint — send high-level direction to the DJ
+  server.post<{ Body: Record<string, unknown> }>('/intent', async (req) => {
+    const intent = intentProcessor.parse(req.body, 'api');
+    if (!intent) {
+      return { success: false, error: 'Could not parse intent. Use { mood, energy, genre, transition, code, or text }' };
+    }
+
+    director.pushIntent(intent);
+    log.info({ intent }, 'Intent received via API');
+    await browser.updateDisplay({ message: `intent: ${intent.type} → ${intent.value}` });
+    return { success: true, intent };
+  });
+
+  // DJ status endpoint
+  server.get('/dj', async () => {
+    return {
+      director: director.getState(),
+      transport: transport.getState(),
+      audio: audio.getState(),
+      layers: composer.getLayers(),
+    };
+  });
+
   await server.listen({ port: config.staticPort, host: '0.0.0.0' });
   log.info({ port: config.staticPort }, 'Static server started');
 
@@ -104,40 +157,38 @@ export async function startOrchestrator(config: Config): Promise<void> {
   await browser.waitForEngines();
   log.info('Engines ready');
 
-  // 3. Load initial seed pattern (first one), then wait for API calls
-  {
-    const initial = seedPatterns[0];
-    log.info({ pattern: initial.name }, 'Loading initial pattern');
-
-    const [musicResult, visualResult] = await Promise.all([
-      browser.evaluateMusic(initial.musicCode),
-      browser.evaluateVisuals(initial.visualCode),
-    ]);
-
-    if (musicResult.success) {
-      currentPatternName = initial.name;
-      currentVisualName = initial.name;
-      await browser.updateDisplay({
-        patternName: initial.name,
-        code: initial.musicCode,
-        status: 'ready — waiting for API',
-      });
-    }
-    if (!musicResult.success) {
-      log.error({ pattern: initial.name, error: musicResult.error }, 'Initial music evaluation failed');
-    }
-    if (!visualResult.success) {
-      log.error({ pattern: initial.name, error: visualResult.error }, 'Initial visual evaluation failed');
-    }
+  // 3. Initialize DJ layers
+  const page = browser.getPage();
+  if (page) {
+    await transport.init(page);
+    await audio.init(page);
+    transport.startPolling();
+    audio.startPolling();
+    log.info('Transport + audio analysis initialized');
   }
 
-  log.info('API-only mode — use POST /music and POST /visuals to change patterns');
+  // 4. Start the autonomous DJ
+  log.info('Starting autonomous DJ...');
+  await director.start();
 
-  // 4. Graceful shutdown
+  await browser.updateDisplay({
+    patternName: 'DJ: intro',
+    status: 'autonomous DJ active',
+    message: 'Merandello DJ starting — intro stage',
+  });
+
+  currentPatternName = 'DJ: intro';
+  log.info('Autonomous DJ active — use POST /intent to influence the set');
+
+  // 5. Graceful shutdown
   async function shutdown(signal: string): Promise<void> {
     if (!running) return;
     running = false;
     log.info({ signal }, 'Shutting down');
+
+    director.stop();
+    transport.stopPolling();
+    audio.stopPolling();
 
     try {
       await browser.close();

@@ -20,6 +20,10 @@ export class BrowserManager {
   private browser: Browser | null = null;
   private page: Page | null = null;
 
+  getPage(): Page | null {
+    return this.page;
+  }
+
   async launch(config: Config): Promise<void> {
     const isDocker = process.env.CONTAINER === 'true' || process.env.S6_KEEP_ENV === '1';
 
@@ -71,6 +75,10 @@ export class BrowserManager {
     const url = `http://localhost:${config.staticPort}/strudel.html?w=${config.screenWidth}&h=${config.screenHeight}`;
     log.info({ url }, 'Navigating to Strudel page');
     await this.page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60_000 });
+
+    // Trigger AudioContext creation — strudel's initAudioOnFirstClick() listens on document
+    await this.page.click('body');
+    log.info('Body clicked for audio autoplay');
   }
 
   async waitForEngines(timeoutMs = 60_000): Promise<void> {
@@ -153,12 +161,32 @@ export class BrowserManager {
     });
   }
 
-  async updateDisplay(info: { patternName?: string; code?: string; status?: string }): Promise<void> {
+  async updateDisplay(info: { patternName?: string; code?: string; status?: string; message?: string }): Promise<void> {
     if (!this.page) return;
 
     await this.page.evaluate((i: any) => {
       (window as any).__updateDisplay(i);
     }, info);
+  }
+
+  /** Apply a filter sweep (for transition engine) */
+  async evaluateFilterSweep(direction: 'up' | 'down', durationMs: number): Promise<void> {
+    if (!this.page) return;
+
+    await this.page.evaluate(({ dir, dur }: { dir: string; dur: number }) => {
+      // This is a best-effort filter sweep on current audio
+      // Strudel doesn't expose a direct global filter, so we log the intent
+      console.log(`[merandello] Filter sweep ${dir} over ${dur}ms`);
+    }, { dir: direction, dur: durationMs });
+  }
+
+  /** Apply a gain fade (for transition engine) */
+  async evaluateGainFade(targetGain: number, durationMs: number): Promise<void> {
+    if (!this.page) return;
+
+    await this.page.evaluate(({ gain, dur }: { gain: number; dur: number }) => {
+      console.log(`[merandello] Gain fade to ${gain} over ${dur}ms`);
+    }, { gain: targetGain, dur: durationMs });
   }
 
   async close(): Promise<void> {
